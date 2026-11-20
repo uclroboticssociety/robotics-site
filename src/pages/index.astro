@@ -1,6 +1,6 @@
 ---
 import { getCollection } from "astro:content";
-import { Image, getImage } from "astro:assets";
+import { Image } from "astro:assets";
 import Base from "../layouts/Base.astro";
 import Container from "../components/ui/Container.astro";
 import SectionHeader from "../components/ui/SectionHeader.astro";
@@ -11,11 +11,13 @@ import MemberTile from "../components/ui/MemberTile.astro";
 import JoinCTA from "../components/ui/JoinCTA.astro";
 import HeroNetwork from "../components/ui/HeroNetwork.astro";
 import Carousel from "../components/ui/Carousel.astro";
+import AchievementSlide from "../components/ui/AchievementSlide.astro";
 import { committee } from "../data/committee";
 import { statusPillText } from "../data/site";
 import { byDateAsc, byDateDesc, mostRecentEvent, statusOf } from "../lib/events";
 import { coverOf } from "../lib/projects";
-import { asset, assetsIn } from "../lib/assets";
+import { featuredAchievements } from "../lib/achievements";
+import { asset } from "../lib/assets";
 
 const allEvents = await getCollection("events");
 const allProjects = await getCollection("projects");
@@ -38,20 +40,10 @@ const featuredPanels = [
 
 const recentEvents = [...allEvents].sort(byDateDesc).slice(0, 5);
 const featuredCommittee = committee;
-// The hero's photo gallery is every image in src/assets/hero/, in file-name
-// order. To add, remove or reorder photos, change the files in that folder -
-// nothing here needs editing. Each file is named "NN Description.webp": the
-// number sets the order and the rest becomes the photo's alt text.
-const heroSlides = await Promise.all(
-  assetsIn("hero").map(async ({ image, name }) => {
-    const photo = await getImage({ src: image, width: 1200, widths: [480, 720, 960, 1200] });
-    return {
-      src: photo.src,
-      srcset: photo.srcSet.attribute,
-      alt: name.replace(/^\d+[\s_-]*/, ""),
-    };
-  })
-);
+// The hero's carousel shows the featured achievements and notices, newest
+// first (src/content/achievements/). To add one, add a folder there - see
+// docs/CONTENT_GUIDE.md. Nothing here needs editing.
+const achievements = featuredAchievements(await getCollection("achievements"));
 const missionPhoto = asset("mission/1.png");
 ---
 
@@ -78,17 +70,16 @@ const missionPhoto = asset("mission/1.png");
             <a class="btn btn-o" href="/about/sponsors">Partner with us</a>
           </div>
         </div>
-        {/* `interval` is how many seconds each photo stays up. */}
+        {/* `interval` is how many seconds each slide stays up. */}
         {
-          heroSlides.length > 0 && (
-            <figure class="hero-frame">
-              <Carousel
-                images={heroSlides}
-                interval={5}
-                sizes="(max-width: 1000px) 92vw, 45vw"
-                eagerFirst
-              />
-            </figure>
+          achievements.length > 0 && (
+            <div class="hero-frame">
+              <Carousel count={achievements.length} label="Achievements" interval={6}>
+                {achievements.map((entry, i) => (
+                  <AchievementSlide entry={entry} sizes="(max-width: 1000px) 92vw, 45vw" eager={i === 0} />
+                ))}
+              </Carousel>
+            </div>
           )
         }
       </div>

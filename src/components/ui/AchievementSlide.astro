@@ -1,0 +1,54 @@
+---
+import { Image } from "astro:assets";
+import { hrefOf, imageOf, kindLabel, monthYear, type AchievementEntry } from "../../lib/achievements";
+
+/**
+ * One slide of the home page achievements carousel: the entry's photo, its
+ * label (Achievement or Notice), date, title and one-line summary, and a link
+ * to its write-up on /achievements.
+ *
+ * It is passed to <Carousel> as a child, one per slide. The markup is the
+ * same wherever it is used; how it looks (caption over the photo, card beside
+ * it, ...) is decided by the CSS of the hero it sits in.
+ *
+ * With no image in the entry's folder, the photo area is the gradient panel
+ * instead of an empty <img>.
+ */
+type Props = {
+  entry: AchievementEntry;
+  /** How wide the slide is on screen, for choosing from the image sizes. */
+  sizes: string;
+  /** Load the image straight away. Only for the first slide of the hero. */
+  eager?: boolean;
+};
+
+const { entry, sizes, eager = false } = Astro.props;
+const image = imageOf(entry);
+---
+
+<article class="ach-slide" data-kind={entry.data.kind}>
+  <div class="ach-media">
+    {
+      image && (
+        <Image
+          src={image}
+          alt=""
+          widths={[640, 960, 1280, 1600, 2000]}
+          sizes={sizes}
+          loading={eager ? "eager" : "lazy"}
+          fetchpriority={eager ? "high" : undefined}
+          decoding="async"
+        />
+      )
+    }
+  </div>
+  <div class="ach-cap">
+    <p class="ach-meta">
+      <span class="ach-kind mono">{kindLabel(entry)}</span>
+      <time class="mono" datetime={entry.data.date}>{monthYear(entry.data.date)}</time>
+    </p>
+    <h3 class="ach-title">{entry.data.title}</h3>
+    <p class="ach-sum">{entry.data.summary}</p>
+    <a class="ach-more" href={hrefOf(entry)}>Read more <span aria-hidden="true">→</span></a>
+  </div>
+</article>

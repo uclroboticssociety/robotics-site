@@ -17,12 +17,13 @@ Using an AI coding agent? [`CLAUDE.md`](../CLAUDE.md) in the repo root holds its
 5. [Frontmatter reference](#frontmatter-reference)
 6. [Body syntax reference (blocks and markers)](#body-syntax-reference-blocks-and-markers)
 7. [Add a project](#add-a-project)
-8. [Working with images](#working-with-images)
-9. [Common site edits](#common-site-edits)
-10. [Known gaps](#known-gaps)
-11. [Publishing checklist](#publishing-checklist)
-12. [Troubleshooting](#troubleshooting)
-13. [Handover checklist](#handover-checklist)
+8. [Add an achievement or notice](#add-an-achievement-or-notice)
+9. [Working with images](#working-with-images)
+10. [Common site edits](#common-site-edits)
+11. [Known gaps](#known-gaps)
+12. [Publishing checklist](#publishing-checklist)
+13. [Troubleshooting](#troubleshooting)
+14. [Handover checklist](#handover-checklist)
 
 ---
 
@@ -90,11 +91,15 @@ src/
 │  │     ├─ index.md         ← the text + frontmatter
 │  │     ├─ 1.png            ← images used by that page
 │  │     └─ 3.png
-│  └─ projects/
-│     └─ VLA1/
+│  ├─ projects/
+│  │  └─ VLA1/
+│  │     ├─ index.md
+│  │     ├─ 0.png            ← special: cover image on the /projects cards
+│  │     └─ pdf_images/      ← subfolder used by [scroll_folder]
+│  └─ achievements/
+│     └─ Sumo Tournament Nov 2026/  ← one folder per achievement or notice
 │        ├─ index.md
-│        ├─ 0.png            ← special: cover image on the /projects cards
-│        └─ pdf_images/      ← subfolder used by [scroll_folder]
+│        └─ 1.webp           ← the photo on the homepage carousel
 │
 ├─ content.config.ts         ← defines the collections + required fields
 ├─ data/
@@ -126,8 +131,9 @@ logo. Photos belong in one of two places, both of which Astro optimises to webp:
 - an event or project photo → that entry's own folder in `src/content/`
 - a committee/advisor/mission/sponsor photo → `src/assets/`, listed in the
   matching file in `src/data/`
-- a photo for the homepage gallery → `src/assets/hero/` (see
-  [Change the homepage photo gallery](#change-the-homepage-photo-gallery))
+- a photo for the homepage carousel → that achievement's own folder in
+  `src/content/achievements/` (see
+  [Add an achievement or notice](#add-an-achievement-or-notice))
 
 **Rule of thumb:** if you are adding *content*, you work in `src/content/`. If you are changing *how content looks*, you work in `src/pages/` or `src/components/`.
 
@@ -320,6 +326,18 @@ Because the loader pattern is `**/*.md`, a folder can hold more than one page. `
 | `tags` | no | array of strings | Drives the sidebar category. Use exactly one of the four tags above |
 | `countdown` | no | boolean | Only matters for whichever event is currently featured on the homepage ("Next event" panel). Set `false` to hide the countdown even though the event is upcoming |
 | `countdown_units` | no | array of strings | Only matters for the featured event. Restricts the countdown to some of `"days"`, `"hours"`, `"minutes"`, `"seconds"` - e.g. `["days", "hours"]`. Omit to show all four |
+
+### Achievements collection (`src/content/achievements/**/*.md`)
+
+| Field | Required | Type | Notes |
+|---|---|---|---|
+| `title` | yes | string | Headline on the homepage carousel and the achievements page |
+| `date` | yes | string | ISO 8601, in quotes, like events. Sets the order (newest first); only the month and year are shown |
+| `summary` | yes | string | One line under the title on the homepage carousel. Keep it under ~120 characters |
+| `kind` | no | `"achievement"` \| `"notice"` | Defaults to `"achievement"`. Only changes the label on the slide |
+| `featured` | no | boolean | Defaults to `true`. Set `false` to keep the entry on `/achievements` but take it off the homepage carousel |
+| `link` | no | string | A button on the achievements page: a site path (`"/events/sumo-robot-nov-2026"`) or a full URL, which opens in a new tab |
+| `link_label` | no | string | The button's text. Defaults to "Find out more" |
 
 ### Projects collection (`src/content/projects/**/*.md`)
 
@@ -541,6 +559,37 @@ The body syntax is identical to events. The projects sidebar currently has a sin
 
 ---
 
+## Add an achievement or notice
+
+The large carousel at the top of the homepage shows the society's achievements (a competition result, a milestone) and notices (a new space, applications opening). Each slide links to its full write-up on [`/achievements`](https://uclrobotics.com/achievements), which lists every entry.
+
+```bash
+mkdir "src/content/achievements/Sumo Tournament Nov 2026"
+```
+
+Put one photo in the folder (landscape, compressed as in [Format and size](#format-and-size)), then create `index.md`:
+
+```markdown
+---
+title: "Winners of the London sumo robot tournament"
+date: "2026-11-06T19:00:00+00:00"
+kind: "achievement"
+summary: "Our team beat twelve universities with a fully autonomous sumo robot."
+link: "/events/sumo-robot-nov-2026"
+link_label: "See the event"
+---
+
+Two or three short paragraphs: what happened, who was involved and why it matters.
+```
+
+- **The body is ordinary Markdown** - `**bold**`, `[links](https://…)`, `- lists` and `## headings` all work. The `/!!! … !!!/` blocks and `[picture]` markers used on event pages do **not** apply here.
+- **The homepage shows the six newest featured entries.** Older ones stay on `/achievements`. To take one off the homepage early, set `featured: false`.
+- **The first image in the folder is the photo**, cropped from its centre to fit the carousel. Without one, the slide shows a violet gradient.
+- **The folder name becomes the link** (`/achievements#sumo-tournament-nov-2026`). Renaming it breaks links people have already shared.
+- Adding an achievement does **not** add a page to the build count - they all share `/achievements`.
+
+---
+
 ## Working with images
 
 ### Format and size
@@ -621,24 +670,11 @@ Footer links live in `src/data/footer.ts`.
 
 `src/data/events.ts` holds the four categories - emoji, title and description text used by the sidebar. Changing a `description` or `emoji` here is safe.
 
-### Change the homepage photo gallery
+### Change the homepage carousel
 
-The large photo at the top of the homepage is a gallery. It shows **every image in `src/assets/hero/`**, moves to the next one every 5 seconds, and can be swiped or moved with the arrows that appear over it. There is no list to keep in step: the folder is the list.
+The large carousel at the top of the homepage shows achievements and notices, not a folder of photos. To change what it shows, add, edit or un-feature entries as described in [Add an achievement or notice](#add-an-achievement-or-notice). Each slide stays up for 6 seconds (the `interval` on the `<Carousel>` in `src/pages/index.astro`).
 
-```
-src/assets/hero/
-├─ 01 CV Roast Oct 2026.webp
-├─ 02 Arduino Workshop Nov 2026.webp
-└─ …
-```
-
-- **To add a photo**, put it in the folder. **To remove one**, delete it.
-- **The number at the front sets the order.** `01` is the photo visitors see first, so make it a good one - and not the title photo of the latest event, because the "Most recent event" panel just below the gallery already shows that one. Keep the numbers two digits (`01`, not `1`).
-- **The rest of the file name is the photo's description** for visitors using a screen reader, so name it after what it shows: `03 Students soldering at the Arduino workshop.webp`.
-- **Every photo is cropped to a 4:3 landscape shape from its centre.** A tall phone photo loses its top and bottom, so check that the subject is still in the frame.
-- The gallery does **not** pick up event photos by itself. When an event has a photo worth showing off, copy it in here. Compress it first, as with any photo (see [Format and size](#format-and-size)); 1600px wide is plenty.
-
-With one photo in the folder the homepage shows it as a still picture, with no arrows.
+The photos in `src/assets/hero/` were the homepage's earlier photo gallery. Nothing uses them any more; they are kept so a photo can be copied into an achievement folder.
 
 ### Edit a committee member
 

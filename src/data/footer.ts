@@ -26,6 +26,7 @@ export const footerColumns: FooterColumn[] = [
     links: [
       // Projects is temporarily unrouted (src/pages/_projects*) - re-add
       // { href: "/projects", label: "Projects" } when the section comes back.
+      { href: "/achievements", label: "Achievements" },
       { href: "/join", label: "Join Us" },
       { href: "/contact", label: "Contact" },
     ],

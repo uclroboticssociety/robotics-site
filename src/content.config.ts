@@ -45,4 +45,21 @@ const projects = defineCollection({
   }),
 });
 
-export const collections = { events, projects };
+// Achievements and notices: the large carousel on the home page and the
+// /achievements page. One folder per entry, images beside its index.md, the
+// same as events. `featured: false` keeps an entry on /achievements but out of
+// the home carousel.
+const achievements = defineCollection({
+  loader: glob({ pattern: "**/*.md", base: "./src/content/achievements" }),
+  schema: z.object({
+    title: z.string(),
+    date: z.string(),          // ISO 8601 string
+    kind: z.enum(["achievement", "notice"]).default("achievement"),
+    summary: z.string(),       // one line, shown on the home carousel
+    featured: z.boolean().default(true),
+    link: z.string().optional(),       // e.g. "/events/sumo-robot-nov-2026" or a full URL
+    link_label: z.string().optional(), // button text for `link`
+  }),
+});
+
+export const collections = { events, projects, achievements };

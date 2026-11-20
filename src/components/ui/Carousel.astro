@@ -22,6 +22,22 @@
  * The arrows are bare chevrons with no plate behind them - they sit on a
  * photo, so the styling rules are not the ones the other icon buttons follow.
  * See the .carousel-nav block in global.css for why.
+ *
+ * Slides other than plain photos (the home page achievements, for example)
+ * are passed as children instead of `images`, one child element per slide,
+ * together with `count` and `label`:
+ *
+ *   <Carousel count={entries.length} label="Achievements">
+ *     {entries.map((entry) => <AchievementSlide entry={entry} ... />)}
+ *   </Carousel>
+ *
+ * Two events let a page add its own controls without touching the script:
+ *   - the wrapper fires "carousel:change" (detail: { index, count }) whenever
+ *     a different slide comes up, index counting from 0
+ *   - dispatching "carousel:goto" (detail: { index }) on the wrapper moves to
+ *     that slide
+ * While autoplay is running the wrapper carries data-carousel-playing, so CSS
+ * can pause a progress bar while the reader hovers.
  */
 type Slide = {
   src: string;
@@ -31,7 +47,12 @@ type Slide = {
 };
 
 type Props = {
-  images: Slide[];
+  /** Photos. Leave out to pass the slides as children instead. */
+  images?: Slide[];
+  /** With children as slides: how many there are. */
+  count?: number;
+  /** With children as slides: what they are, for screen readers ("Achievements"). */
+  label?: string;
   /** Percentage width, from the marker's optional (NN%) argument. */
   width?: number;
   /** Escape hatch for a deck that shouldn't move on its own. */
@@ -45,9 +66,23 @@ type Props = {
   eagerFirst?: boolean;
 };
 
-const { images, width, autoplay = true, interval = 5, sizes, eagerFirst = false } = Astro.props;
+const {
+  images = [],
+  count,
+  label,
+  width,
+  autoplay = true,
+  interval = 5,
+  sizes,
+  eagerFirst = false,
+} = Astro.props;
 
-const interactive = images.length > 1;
+const slotted = images.length === 0;
+const slideCount = slotted ? (count ?? 0) : images.length;
+const interactive = slideCount > 1;
+const groupLabel = slotted
+  ? `${label ?? "Carousel"}, ${slideCount} slides`
+  : `Photo carousel, ${slideCount} images`;
 // The width lands on the wrapper, not the frame, so the arrows sit against
 // the photo's own edges rather than against a full-width box.
 const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : undefined;
@@ -57,13 +92,14 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
   class="carousel"
   style={style}
   role={interactive ? "group" : undefined}
-  aria-label={interactive ? `Photo carousel, ${images.length} images` : undefined}
+  aria-label={interactive ? groupLabel : undefined}
   data-carousel={interactive ? "" : undefined}
   data-carousel-autoplay={interactive && autoplay ? "" : undefined}
   data-carousel-interval={interactive && autoplay ? interval : undefined}
 >
   <div class="scroll-frame">
     <div class="scroll-track">
+      <slot />
       {
         images.map((image, index) => (
           <img
@@ -83,7 +119,7 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
   {
     interactive && (
       <Fragment>
-        <button class="carousel-nav carousel-prev" type="button" aria-label="Previous image" data-carousel-prev>
+        <button class="carousel-nav carousel-prev" type="button" aria-label={slotted ? "Previous slide" : "Previous image"} data-carousel-prev>
           <svg
             width="26"
             height="26"
@@ -98,7 +134,7 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
             <path d="M15 5l-7 7 7 7" />
           </svg>
         </button>
-        <button class="carousel-nav carousel-next" type="button" aria-label="Next image" data-carousel-next>
+        <button class="carousel-nav carousel-next" type="button" aria-label={slotted ? "Next slide" : "Next image"} data-carousel-next>
           <svg
             width="26"
             height="26"
@@ -155,17 +191,26 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
     // The copies are made here, not in the HTML, so without JavaScript the
     // strip is simply the photos once each. Screen readers skip the copies.
     const twins = new Map<HTMLElement, HTMLElement>();
+    // A slide is either a photo or an element holding one (see the note on
+    // children as slides at the top of this file).
+    const imagesOf = (el: Element | undefined): HTMLImageElement[] =>
+      !el ? [] : el instanceof HTMLImageElement ? [el] : Array.from(el.querySelectorAll("img"));
+
     const copyOf = (slide: HTMLElement) => {
       const copy = slide.cloneNode(true) as HTMLElement;
       copy.setAttribute("aria-hidden", "true");
-      copy.setAttribute("alt", "");
-      copy.setAttribute("loading", "lazy");
-      copy.removeAttribute("fetchpriority");
+      // A copied slide can hold links. inert keeps them out of the tab order,
+      // so keyboard users never land on a copy.
+      if (!(slide instanceof HTMLImageElement)) copy.inert = true;
+      imagesOf(copy).forEach((image) => {
+        image.setAttribute("alt", "");
+        image.setAttribute("loading", "lazy");
+        image.removeAttribute("fetchpriority");
+      });
       twins.set(copy, slide);
       // Draw both in the same frame they come into view. With the default
       // (draw when ready) the swap could show an empty frame for an instant.
-      copy.setAttribute("decoding", "sync");
-      slide.setAttribute("decoding", "sync");
+      [...imagesOf(copy), ...imagesOf(slide)].forEach((image) => image.setAttribute("decoding", "sync"));
       return copy;
     };
     track.prepend(copyOf(slides[count - 1]));
@@ -183,6 +228,18 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
 
     // Start on the first photo, which now sits one place along.
     jump(pitch());
+
+    // Tell the page which slide is up (see "carousel:change" at the top of
+    // this file). `place` is a place in `cells`, so the copies report as the
+    // photo they stand for.
+    let shown = -1;
+    const announce = (place: number) => {
+      const index = (((place - 1) % count) + count) % count;
+      if (index === shown) return;
+      shown = index;
+      box.dispatchEvent(new CustomEvent("carousel:change", { detail: { index, count } }));
+    };
+    announce(1);
 
     const autoplayOn = box.hasAttribute("data-carousel-autoplay");
     // The component's `interval` prop, in seconds.
@@ -214,8 +271,8 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
     const warm = (index: number) => {
       [index - 1, index + 1].forEach((i) => {
         const cell = cells[i];
-        [cell, twins.get(cell)].forEach((image) => {
-          if (image instanceof HTMLImageElement && image.loading !== "eager") image.loading = "eager";
+        [...imagesOf(cell), ...imagesOf(twins.get(cell))].forEach((image) => {
+          if (image.loading !== "eager") image.loading = "eager";
         });
       });
     };
@@ -230,6 +287,7 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
       const place = frame.scrollLeft / step;
       if (place > count + 0.5) jump(frame.scrollLeft - count * step);
       else if (place < 0.5) jump(frame.scrollLeft + count * step);
+      announce(Math.round(frame.scrollLeft / step));
     };
 
     if ("onscrollend" in window) {
@@ -267,7 +325,21 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
       // has to be honoured here too.
       frame.scrollTo({ left: next * step, behavior: reduce.matches ? "instant" : "smooth" });
       warm(next);
+      announce(next);
     };
+
+    // A page's own controls (dots, for example) ask for a slide by number.
+    box.addEventListener("carousel:goto", (event) => {
+      const index = (event as CustomEvent<{ index: number }>).detail?.index;
+      const step = pitch();
+      if (typeof index !== "number" || step <= 0) return;
+      settle();
+      const place = Math.max(0, Math.min(count - 1, index)) + 1;
+      frame.scrollTo({ left: place * step, behavior: reduce.matches ? "instant" : "smooth" });
+      warm(place);
+      announce(place);
+      touched();
+    });
 
     const sync = () => {
       if (canPlay()) {
@@ -276,6 +348,7 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
         clearInterval(timer);
         timer = undefined;
       }
+      box.toggleAttribute("data-carousel-playing", Boolean(timer));
     };
     syncers.push(sync);
 
