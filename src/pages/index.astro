@@ -73,12 +73,33 @@ const missionPhoto = asset("mission/1.png");
         {/* `interval` is how many seconds each slide stays up. */}
         {
           achievements.length > 0 && (
-            <div class="hero-frame">
-              <Carousel count={achievements.length} label="Achievements" interval={6}>
-                {achievements.map((entry, i) => (
-                  <AchievementSlide entry={entry} sizes="(max-width: 1000px) 92vw, 45vw" eager={i === 0} />
-                ))}
-              </Carousel>
+            <div class="spot" data-dots>
+              <div class="hero-frame spot-frame">
+                <Carousel count={achievements.length} label="Achievements" interval={6}>
+                  {achievements.map((entry, i) => (
+                    <AchievementSlide entry={entry} sizes="(max-width: 1000px) 92vw, 760px" eager={i === 0} />
+                  ))}
+                </Carousel>
+              </div>
+              <div class="spot-bar">
+                {/* One dot per slide. The script below keeps them in step
+                    with the carousel; without JavaScript they do nothing. */}
+                <div class="spot-dots" role="group" aria-label="Choose an achievement">
+                  {achievements.map((entry, i) => (
+                    <button
+                      type="button"
+                      class="spot-dot"
+                      data-dot={i}
+                      aria-label={`Show ${i + 1} of ${achievements.length}: ${entry.data.title}`}
+                      aria-current={i === 0 ? "true" : undefined}
+                    />
+                  ))}
+                </div>
+                <span class="mono spot-count" aria-hidden="true">
+                  <b data-dot-current>01</b> / {String(achievements.length).padStart(2, "0")}
+                </span>
+                <a class="spot-all" href="/achievements">All achievements →</a>
+              </div>
             </div>
           )
         }
@@ -188,6 +209,30 @@ const missionPhoto = asset("mission/1.png");
     <JoinCTA />
   </Container>
 </Base>
+
+<script>
+  // The achievements carousel's dots and counter. The carousel says which
+  // slide is up ("carousel:change") and moves when asked ("carousel:goto") -
+  // see the note at the top of Carousel.astro.
+  document.querySelectorAll<HTMLElement>("[data-dots]").forEach((group) => {
+    const carousel = group.querySelector<HTMLElement>("[data-carousel]");
+    if (!carousel) return;
+    const dots = Array.from(group.querySelectorAll<HTMLButtonElement>("[data-dot]"));
+    const current = group.querySelector<HTMLElement>("[data-dot-current]");
+
+    carousel.addEventListener("carousel:change", (event) => {
+      const { index } = (event as CustomEvent<{ index: number }>).detail;
+      dots.forEach((dot, i) => dot.toggleAttribute("aria-current", i === index));
+      if (current) current.textContent = String(index + 1).padStart(2, "0");
+    });
+
+    dots.forEach((dot, index) =>
+      dot.addEventListener("click", () =>
+        carousel.dispatchEvent(new CustomEvent("carousel:goto", { detail: { index } }))
+      )
+    );
+  });
+</script>
 
 <script>
   import { statusAt } from "../lib/eventStatus";
