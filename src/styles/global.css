@@ -1905,6 +1905,47 @@
     width: 100%;
   }
 
+  /* Crossfade carousels (Carousel transition="fade"). The slides share one
+     grid cell, stacked, and the script marks one .is-current.
+
+     The new slide fades in on top while the old one stays fully visible
+     underneath, and only disappears once the fade is over (the 0s transition
+     with a delay). Fading the old one out at the same time would let the page
+     show through halfway, which reads as a flicker. */
+  .carousel[data-carousel-fade] .scroll-frame {
+    overflow: hidden;
+    scroll-snap-type: none;
+    /* Vertical swipes still scroll the page; horizontal ones reach the
+       script, which moves the carousel on. */
+    touch-action: pan-y;
+  }
+
+  .carousel[data-carousel-fade] .scroll-track {
+    display: grid;
+  }
+
+  .carousel[data-carousel-fade] .scroll-track > * {
+    grid-area: 1 / 1;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 0s 0.9s,
+      visibility 0s 0.9s;
+  }
+
+  .carousel[data-carousel-fade] .scroll-track > .is-current {
+    z-index: 1;
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.9s var(--ease-out);
+  }
+
+  /* Before the script runs, or without it, show the first slide. */
+  .carousel[data-carousel-fade]:not(:has(.is-current)) .scroll-track > :first-child {
+    opacity: 1;
+    visibility: visible;
+  }
+
   /* Prev/next controls, overlaid on the photo. Unlike the other icon controls
      (.nav-toggle, .socials a) these carry no plate: those two sit on paper,
      where a hairline box costs nothing, but an opaque box over a photo covers

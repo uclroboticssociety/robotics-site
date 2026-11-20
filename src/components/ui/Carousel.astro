@@ -38,6 +38,12 @@
  *     that slide
  * While autoplay is running the wrapper carries data-carousel-playing, so CSS
  * can pause a progress bar while the reader hovers.
+ *
+ * `transition="fade"` swaps the sideways scroll for a crossfade: the slides
+ * are stacked on top of each other and the next one fades in over the last.
+ * For slides that fill a whole area (the home hero), where a sideways scroll
+ * would drag the hero's fades and overlays across the screen with it. A
+ * horizontal swipe still moves it on.
  */
 type Slide = {
   src: string;
@@ -64,6 +70,8 @@ type Props = {
   /** Load the first image straight away. Only for a carousel that is on
       screen the moment the page opens (the home hero). */
   eagerFirst?: boolean;
+  /** "slide" (the default) scrolls sideways; "fade" crossfades in place. */
+  transition?: "slide" | "fade";
 };
 
 const {
@@ -75,6 +83,7 @@ const {
   interval = 5,
   sizes,
   eagerFirst = false,
+  transition = "slide",
 } = Astro.props;
 
 const slotted = images.length === 0;
@@ -96,6 +105,7 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
   data-carousel={interactive ? "" : undefined}
   data-carousel-autoplay={interactive && autoplay ? "" : undefined}
   data-carousel-interval={interactive && autoplay ? interval : undefined}
+  data-carousel-fade={transition === "fade" ? "" : undefined}
 >
   <div class="scroll-frame">
     <div class="scroll-track">
@@ -155,17 +165,31 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
 </div>
 
 <script>
-  // Moves each carousel along, on a timer and on an arrow click. The scrolling
-  // itself is native -- this only calls scrollTo, so dragging, trackpads and
-  // scroll-snap all keep working exactly as they would with no script at all.
+  // Moves each carousel along, on a timer and on an arrow click.
   //
-  // The strip is a loop: going on from the last photo slides to the first one
-  // exactly as any other step does. See "A loop with no seam" below.
+  // Two ways of moving, picked by the `transition` prop:
+  //   - slide (the default): the scrolling itself is native -- this only
+  //     calls scrollTo, so dragging, trackpads and scroll-snap all keep
+  //     working exactly as they would with no script at all. The strip is a
+  //     loop: going on from the last photo slides to the first one exactly as
+  //     any other step does. See "A loop with no seam" below.
+  //   - fade: the slides are stacked and this marks one "is-current"; CSS
+  //     fades it in.
+  // Everything else (the timer, pausing, fetching images ahead) is shared.
   const REVEAL_MS = 5000; // time on each image, unless the carousel sets its own
   const IDLE_MS = 8000; // quiet period after the reader touches it
 
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
   const syncers: Array<() => void> = [];
+
+  type Mover = {
+    /** 1 for the next slide, -1 for the previous one. Both ends loop. */
+    goTo: (dir: 1 | -1) => void;
+    /** Straight to a slide, counting from 0. */
+    goToIndex: (index: number) => void;
+    /** Fetch the images either side of the first slide. */
+    warmFirst: () => void;
+  };
 
   // Rooted on [data-carousel], not the autoplay attribute: a deck built with
   // autoplay={false} still needs working arrows. Autoplay is a per-instance
@@ -177,69 +201,221 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
     if (!frame || !track || slides.length < 2) return;
     const count = slides.length;
 
-    // A loop with no seam. A copy of the last photo is put in front of the
-    // first, and a copy of the first after the last:
-    //
-    //   [copy of last] [1] [2] ... [last] [copy of 1]
-    //
-    // Going on from the last photo then slides onto the copy of the first,
-    // the same movement as every other step. Once it has stopped, settle()
-    // below swaps the copy for the real first photo. The two look the same,
-    // so the swap cannot be seen, and the strip is ready to carry on. Going
-    // back from the first photo works the same way at the other end.
-    //
-    // The copies are made here, not in the HTML, so without JavaScript the
-    // strip is simply the photos once each. Screen readers skip the copies.
-    const twins = new Map<HTMLElement, HTMLElement>();
     // A slide is either a photo or an element holding one (see the note on
     // children as slides at the top of this file).
     const imagesOf = (el: Element | undefined): HTMLImageElement[] =>
       !el ? [] : el instanceof HTMLImageElement ? [el] : Array.from(el.querySelectorAll("img"));
 
-    const copyOf = (slide: HTMLElement) => {
-      const copy = slide.cloneNode(true) as HTMLElement;
-      copy.setAttribute("aria-hidden", "true");
-      // A copied slide can hold links. inert keeps them out of the tab order,
-      // so keyboard users never land on a copy.
-      if (!(slide instanceof HTMLImageElement)) copy.inert = true;
-      imagesOf(copy).forEach((image) => {
-        image.setAttribute("alt", "");
-        image.setAttribute("loading", "lazy");
-        image.removeAttribute("fetchpriority");
-      });
-      twins.set(copy, slide);
-      // Draw both in the same frame they come into view. With the default
-      // (draw when ready) the swap could show an empty frame for an instant.
-      [...imagesOf(copy), ...imagesOf(slide)].forEach((image) => image.setAttribute("decoding", "sync"));
-      return copy;
-    };
-    track.prepend(copyOf(slides[count - 1]));
-    track.append(copyOf(slides[0]));
-
-    // Every place in the strip, copies included: cells[0] is the copy of the
-    // last photo, cells[1] to cells[count] are the photos, cells[count + 1] is
-    // the copy of the first.
-    const cells = Array.from(track.children) as HTMLElement[];
-
-    // The distance from one photo to the next. Measured rather than assumed,
-    // and re-read every time so a resize needs no extra handling.
-    const pitch = () => cells[1].offsetLeft - cells[0].offsetLeft;
-    const jump = (left: number) => frame.scrollTo({ left, behavior: "instant" });
-
-    // Start on the first photo, which now sits one place along.
-    jump(pitch());
-
     // Tell the page which slide is up (see "carousel:change" at the top of
-    // this file). `place` is a place in `cells`, so the copies report as the
-    // photo they stand for.
+    // this file), once per change.
     let shown = -1;
-    const announce = (place: number) => {
-      const index = (((place - 1) % count) + count) % count;
+    const announceIndex = (raw: number) => {
+      const index = ((raw % count) + count) % count;
       if (index === shown) return;
       shown = index;
       box.dispatchEvent(new CustomEvent("carousel:change", { detail: { index, count } }));
     };
-    announce(1);
+
+    // ---- slide: native sideways scrolling --------------------------------
+    const slideMover = (): Mover => {
+      // A loop with no seam. A copy of the last photo is put in front of the
+      // first, and a copy of the first after the last:
+      //
+      //   [copy of last] [1] [2] ... [last] [copy of 1]
+      //
+      // Going on from the last photo then slides onto the copy of the first,
+      // the same movement as every other step. Once it has stopped, settle()
+      // below swaps the copy for the real first photo. The two look the same,
+      // so the swap cannot be seen, and the strip is ready to carry on. Going
+      // back from the first photo works the same way at the other end.
+      //
+      // The copies are made here, not in the HTML, so without JavaScript the
+      // strip is simply the photos once each. Screen readers skip the copies.
+      const twins = new Map<HTMLElement, HTMLElement>();
+      const copyOf = (slide: HTMLElement) => {
+        const copy = slide.cloneNode(true) as HTMLElement;
+        copy.setAttribute("aria-hidden", "true");
+        // A copied slide can hold links. inert keeps them out of the tab order,
+        // so keyboard users never land on a copy.
+        if (!(slide instanceof HTMLImageElement)) copy.inert = true;
+        imagesOf(copy).forEach((image) => {
+          image.setAttribute("alt", "");
+          image.setAttribute("loading", "lazy");
+          image.removeAttribute("fetchpriority");
+        });
+        twins.set(copy, slide);
+        // Draw both in the same frame they come into view. With the default
+        // (draw when ready) the swap could show an empty frame for an instant.
+        [...imagesOf(copy), ...imagesOf(slide)].forEach((image) => image.setAttribute("decoding", "sync"));
+        return copy;
+      };
+      track.prepend(copyOf(slides[count - 1]));
+      track.append(copyOf(slides[0]));
+
+      // Every place in the strip, copies included: cells[0] is the copy of the
+      // last photo, cells[1] to cells[count] are the photos, cells[count + 1] is
+      // the copy of the first.
+      const cells = Array.from(track.children) as HTMLElement[];
+
+      // The distance from one photo to the next. Measured rather than assumed,
+      // and re-read every time so a resize needs no extra handling.
+      const pitch = () => cells[1].offsetLeft - cells[0].offsetLeft;
+      const jump = (left: number) => frame.scrollTo({ left, behavior: "instant" });
+
+      // Start on the first photo, which now sits one place along.
+      jump(pitch());
+
+      // Tell the page which slide is up (see "carousel:change" at the top of
+      // this file). `place` is a place in `cells`, so the copies report as the
+      // photo they stand for.
+      const announce = (place: number) => announceIndex(place - 1);
+      announce(1);
+
+      // Every image but the one on show is lazy, and a lazy image only starts
+      // downloading once it is scrolled into view. Here that is too late: the
+      // next photo would slide in as an empty box and then pop in. So the two
+      // neighbours of whichever image is on show are fetched ahead of time. A
+      // long deck still never downloads photos the reader does not get near.
+      // `index` is a place in `cells`. A copy and the photo it copies are
+      // fetched together, so the photo is ready by the time the copy is swapped
+      // for it.
+      const warm = (index: number) => {
+        [index - 1, index + 1].forEach((i) => {
+          const cell = cells[i];
+          [...imagesOf(cell), ...imagesOf(twins.get(cell))].forEach((image) => {
+            if (image.loading !== "eager") image.loading = "eager";
+          });
+        });
+      };
+
+      // Runs when the strip has stopped moving. If it stopped on a copy, swap
+      // to the photo the copy stands for: the same picture, `count` places
+      // away. Shifting by a whole number of places keeps any part-swiped offset
+      // too, so the swap is invisible even partway through a swipe.
+      const settle = () => {
+        const step = pitch();
+        if (step <= 0) return;
+        const place = frame.scrollLeft / step;
+        if (place > count + 0.5) jump(frame.scrollLeft - count * step);
+        else if (place < 0.5) jump(frame.scrollLeft + count * step);
+        announce(Math.round(frame.scrollLeft / step));
+      };
+
+      if ("onscrollend" in window) {
+        frame.addEventListener("scrollend", settle);
+      } else {
+        // Older browsers have no "scrollend" event: treat a short silence after
+        // the last scroll event as the end.
+        let quiet: ReturnType<typeof setTimeout> | undefined;
+        frame.addEventListener(
+          "scroll",
+          () => {
+            clearTimeout(quiet);
+            quiet = setTimeout(settle, 120);
+          },
+          { passive: true }
+        );
+      }
+
+      // dir is 1 for the next image, -1 for the previous one. Both ends loop.
+      const goTo = (dir: 1 | -1) => {
+        const step = pitch();
+        if (step <= 0) return;
+
+        // A quick second click can arrive while the strip is still on a copy,
+        // so make the swap now rather than run off the end of the strip.
+        settle();
+
+        // Step from the rounded current place rather than from the raw
+        // scrollLeft, so a half-swiped strip still moves a whole slide and
+        // lands exactly on a snap point.
+        const current = Math.round(frame.scrollLeft / step);
+        const next = Math.max(0, Math.min(count + 1, current + dir));
+
+        // CSS scroll-behavior does not govern this option, so reduced motion
+        // has to be honoured here too.
+        frame.scrollTo({ left: next * step, behavior: reduce.matches ? "instant" : "smooth" });
+        warm(next);
+        announce(next);
+      };
+
+      // This scroll listener is safe because it only fetches images: it keeps
+      // the neighbours ready when the reader swipes instead of using an arrow.
+      frame.addEventListener(
+        "scroll",
+        () => {
+          const step = pitch();
+          if (step > 0) warm(Math.round(frame.scrollLeft / step));
+        },
+        { passive: true }
+      );
+
+      return {
+        goTo,
+        goToIndex: (index) => {
+          const step = pitch();
+          if (step <= 0) return;
+          settle();
+          const place = Math.max(0, Math.min(count - 1, index)) + 1;
+          frame.scrollTo({ left: place * step, behavior: reduce.matches ? "instant" : "smooth" });
+          warm(place);
+          announce(place);
+        },
+        warmFirst: () => warm(1),
+      };
+    };
+
+    // ---- fade: stacked slides, one marked current ------------------------
+    const fadeMover = (): Mover => {
+      let current = 0;
+
+      // Fetch the slides either side of `index`, so the next one never fades
+      // in as an empty box.
+      const warm = (index: number) => {
+        [index - 1, index + 1].forEach((i) => {
+          imagesOf(slides[(i + count) % count]).forEach((image) => {
+            if (image.loading !== "eager") image.loading = "eager";
+          });
+        });
+      };
+
+      const show = (index: number) => {
+        current = ((index % count) + count) % count;
+        slides.forEach((slide, i) => {
+          const on = i === current;
+          slide.classList.toggle("is-current", on);
+          // The hidden slides are still there, only transparent: keep their
+          // links out of the tab order and their text from screen readers.
+          slide.inert = !on;
+          slide.toggleAttribute("aria-hidden", !on);
+        });
+        warm(current);
+        announceIndex(current);
+      };
+      show(0);
+
+      // A horizontal swipe (or mouse drag) moves it on. Mostly-vertical
+      // movement is left alone, so the page still scrolls under a thumb.
+      let startX = 0;
+      let startY = 0;
+      frame.addEventListener("pointerdown", (event) => {
+        startX = event.clientX;
+        startY = event.clientY;
+      }, { passive: true });
+      frame.addEventListener("pointerup", (event) => {
+        const dx = event.clientX - startX;
+        const dy = event.clientY - startY;
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) show(current + (dx < 0 ? 1 : -1));
+      }, { passive: true });
+
+      return {
+        goTo: (dir) => show(current + dir),
+        goToIndex: (index) => show(Math.max(0, Math.min(count - 1, index))),
+        warmFirst: () => warm(0),
+      };
+    };
+
+    const mover = box.hasAttribute("data-carousel-fade") ? fadeMover() : slideMover();
 
     const autoplayOn = box.hasAttribute("data-carousel-autoplay");
     // The component's `interval` prop, in seconds.
@@ -260,90 +436,9 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
       !reduce.matches &&
       !document.hidden;
 
-    // Every image but the one on show is lazy, and a lazy image only starts
-    // downloading once it is scrolled into view. Here that is too late: the
-    // next photo would slide in as an empty box and then pop in. So the two
-    // neighbours of whichever image is on show are fetched ahead of time. A
-    // long deck still never downloads photos the reader does not get near.
-    // `index` is a place in `cells`. A copy and the photo it copies are
-    // fetched together, so the photo is ready by the time the copy is swapped
-    // for it.
-    const warm = (index: number) => {
-      [index - 1, index + 1].forEach((i) => {
-        const cell = cells[i];
-        [...imagesOf(cell), ...imagesOf(twins.get(cell))].forEach((image) => {
-          if (image.loading !== "eager") image.loading = "eager";
-        });
-      });
-    };
-
-    // Runs when the strip has stopped moving. If it stopped on a copy, swap
-    // to the photo the copy stands for: the same picture, `count` places
-    // away. Shifting by a whole number of places keeps any part-swiped offset
-    // too, so the swap is invisible even partway through a swipe.
-    const settle = () => {
-      const step = pitch();
-      if (step <= 0) return;
-      const place = frame.scrollLeft / step;
-      if (place > count + 0.5) jump(frame.scrollLeft - count * step);
-      else if (place < 0.5) jump(frame.scrollLeft + count * step);
-      announce(Math.round(frame.scrollLeft / step));
-    };
-
-    if ("onscrollend" in window) {
-      frame.addEventListener("scrollend", settle);
-    } else {
-      // Older browsers have no "scrollend" event: treat a short silence after
-      // the last scroll event as the end.
-      let quiet: ReturnType<typeof setTimeout> | undefined;
-      frame.addEventListener(
-        "scroll",
-        () => {
-          clearTimeout(quiet);
-          quiet = setTimeout(settle, 120);
-        },
-        { passive: true }
-      );
-    }
-
-    // dir is 1 for the next image, -1 for the previous one. Both ends loop.
-    const goTo = (dir: 1 | -1) => {
-      const step = pitch();
-      if (step <= 0) return;
-
-      // A quick second click can arrive while the strip is still on a copy,
-      // so make the swap now rather than run off the end of the strip.
-      settle();
-
-      // Step from the rounded current place rather than from the raw
-      // scrollLeft, so a half-swiped strip still moves a whole slide and
-      // lands exactly on a snap point.
-      const current = Math.round(frame.scrollLeft / step);
-      const next = Math.max(0, Math.min(count + 1, current + dir));
-
-      // CSS scroll-behavior does not govern this option, so reduced motion
-      // has to be honoured here too.
-      frame.scrollTo({ left: next * step, behavior: reduce.matches ? "instant" : "smooth" });
-      warm(next);
-      announce(next);
-    };
-
-    // A page's own controls (dots, for example) ask for a slide by number.
-    box.addEventListener("carousel:goto", (event) => {
-      const index = (event as CustomEvent<{ index: number }>).detail?.index;
-      const step = pitch();
-      if (typeof index !== "number" || step <= 0) return;
-      settle();
-      const place = Math.max(0, Math.min(count - 1, index)) + 1;
-      frame.scrollTo({ left: place * step, behavior: reduce.matches ? "instant" : "smooth" });
-      warm(place);
-      announce(place);
-      touched();
-    });
-
     const sync = () => {
       if (canPlay()) {
-        if (!timer) timer = setInterval(() => goTo(1), revealMs);
+        if (!timer) timer = setInterval(() => mover.goTo(1), revealMs);
       } else if (timer) {
         clearInterval(timer);
         timer = undefined;
@@ -362,8 +457,16 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
       sync();
     };
 
-    box.querySelector("[data-carousel-prev]")?.addEventListener("click", () => goTo(-1));
-    box.querySelector("[data-carousel-next]")?.addEventListener("click", () => goTo(1));
+    box.querySelector("[data-carousel-prev]")?.addEventListener("click", () => mover.goTo(-1));
+    box.querySelector("[data-carousel-next]")?.addEventListener("click", () => mover.goTo(1));
+
+    // A page's own controls (dots, for example) ask for a slide by number.
+    box.addEventListener("carousel:goto", (event) => {
+      const index = (event as CustomEvent<{ index: number }>).detail?.index;
+      if (typeof index !== "number") return;
+      mover.goToIndex(index);
+      touched();
+    });
 
     // Every listener is on the wrapper, not the frame. The arrows are siblings
     // of the frame, so a frame-level mouseleave would fire the moment the
@@ -400,17 +503,6 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
     box.addEventListener("wheel", touched, { passive: true });
     box.addEventListener("keydown", touched);
 
-    // This scroll listener is safe because it only fetches images: it keeps
-    // the neighbours ready when the reader swipes instead of using an arrow.
-    frame.addEventListener(
-      "scroll",
-      () => {
-        const step = pitch();
-        if (step > 0) warm(Math.round(frame.scrollLeft / step));
-      },
-      { passive: true }
-    );
-
     // Fetch the first neighbours once the carousel has been seen, but not
     // before the page itself has finished loading, so they never compete with
     // the image that is actually on show.
@@ -418,8 +510,8 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
     const warmFirst = () => {
       if (warmed) return;
       warmed = true;
-      if (document.readyState === "complete") warm(1);
-      else window.addEventListener("load", () => warm(1), { once: true });
+      if (document.readyState === "complete") mover.warmFirst();
+      else window.addEventListener("load", () => mover.warmFirst(), { once: true });
     };
 
     new IntersectionObserver(
