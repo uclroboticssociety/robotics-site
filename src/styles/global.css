@@ -608,8 +608,9 @@
     color: var(--color-accent);
   }
 
-  /* Status line: a white pill with a live "node" dot in front of it. */
-  .hero .mono {
+  /* Status line: a white pill with a live "node" dot in front of it. Only
+     the one directly in the hero text, not the dates on the carousel. */
+  .hero-in > .mono {
     display: inline-flex;
     align-items: center;
     gap: 10px;
@@ -623,7 +624,7 @@
     letter-spacing: 0.08em;
   }
 
-  .hero .mono::before {
+  .hero-in > .mono::before {
     content: "";
     flex: none;
     width: 8px;
