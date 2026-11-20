@@ -72,6 +72,10 @@ type Props = {
   eagerFirst?: boolean;
   /** "slide" (the default) scrolls sideways; "fade" crossfades in place. */
   transition?: "slide" | "fade";
+  /** Autoplay pauses while the pointer is over the carousel. For one that
+      fills a large area, pass a CSS selector to pause only over those parts
+      instead (the caption, the arrows), or it would hardly ever play. */
+  holdOn?: string;
 };
 
 const {
@@ -84,6 +88,7 @@ const {
   sizes,
   eagerFirst = false,
   transition = "slide",
+  holdOn,
 } = Astro.props;
 
 const slotted = images.length === 0;
@@ -106,6 +111,7 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
   data-carousel-autoplay={interactive && autoplay ? "" : undefined}
   data-carousel-interval={interactive && autoplay ? interval : undefined}
   data-carousel-fade={transition === "fade" ? "" : undefined}
+  data-carousel-hold={holdOn}
 >
   <div class="scroll-frame">
     <div class="scroll-track">
@@ -471,10 +477,23 @@ const style = width ? `width:${width}%; margin-left:auto; margin-right:auto;` : 
     // Every listener is on the wrapper, not the frame. The arrows are siblings
     // of the frame, so a frame-level mouseleave would fire the moment the
     // cursor reached an arrow and restart autoplay under the reader's hand.
-    box.addEventListener("mouseenter", () => {
-      hovering = true;
-      sync();
-    });
+    //
+    // With `holdOn` set, only the pointer being over one of those parts
+    // counts (see the prop).
+    const holdOn = box.dataset.carouselHold;
+    if (holdOn) {
+      box.addEventListener("mouseover", (event) => {
+        const over = Boolean((event.target as Element).closest(holdOn));
+        if (over === hovering) return;
+        hovering = over;
+        sync();
+      });
+    } else {
+      box.addEventListener("mouseenter", () => {
+        hovering = true;
+        sync();
+      });
+    }
     box.addEventListener("mouseleave", () => {
       hovering = false;
       sync();
